@@ -46,11 +46,13 @@ build/                  CMake build files
 
 Requires CMake 3.16 or later and a C++20 compiler. OpenMP is used when available. The windowed build also requires OpenGL and GLFW 3.3 or later; CMake attempts to fetch GLFW 3.4 if a local installation is not found.
 
-From the repository root:
+Run the following commands from the repository root. Choose the instructions for your CMake generator.
+
+### Linux / Ninja (single-config)
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
 ./build/tinyrenderer path/to/model.obj
 ```
 
@@ -60,7 +62,23 @@ On Windows with MSYS2 UCRT64, GLFW can be installed with:
 pacman -S --needed mingw-w64-ucrt-x86_64-glfw
 ```
 
-For a Ninja build on Windows, run `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release`, then `cmake --build build`. In PowerShell, use `.\build\tinyrenderer.exe` in place of `./build/tinyrenderer`.
+Use the same Ninja build commands on Windows, but run `./build/tinyrenderer.exe` instead.
+
+### Windows / Visual Studio (multi-config)
+
+With the Visual Studio generator selected (typically the default on Windows):
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release --parallel
+.\build\Release\tinyrenderer.exe path/to/model.obj
+```
+
+Visual Studio selects the configuration at build time through `--config`, rather than at configure time through `CMAKE_BUILD_TYPE`. For a Debug build, use `--config Debug`; the executable will be in `build/Debug/`.
+
+Use a separate build directory when changing generators, or remove the old build directory before reconfiguring.
+
+The remaining command-line examples use the single-config executable path. On Windows, use `./build/tinyrenderer.exe` for Ninja or `./build/Release/tinyrenderer.exe` for Visual Studio Release builds.
 
 The shaded framebuffer is saved to `output/framebuffer.tga` and the visualized depth buffer to `output/zbuffer.tga`. The output directory is created automatically.
 
@@ -80,12 +98,22 @@ To export images without opening a window:
 ./build/tinyrenderer --headless path/to/model.obj
 ```
 
-To build without GLFW or OpenGL dependencies:
+To build without GLFW or OpenGL dependencies, use a separate build directory:
+
+**Ninja:**
 
 ```bash
-cmake -S . -B build-headless -DTINYRENDERER_VIEWER=OFF
-cmake --build build-headless -j
-./build-headless/tinyrenderer path/to/model.obj
+cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DTINYRENDERER_VIEWER=OFF
+cmake --build build/headless --parallel
+./build/headless/tinyrenderer path/to/model.obj
+```
+
+**Visual Studio:**
+
+```powershell
+cmake -S . -B build/headless -DTINYRENDERER_VIEWER=OFF
+cmake --build build/headless --config Release --parallel
+.\build\headless\Release\tinyrenderer.exe path/to/model.obj
 ```
 
 ## Display Modes
