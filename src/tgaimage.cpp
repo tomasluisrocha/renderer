@@ -137,34 +137,34 @@ err:
 }
 
 bool TGAImage::unload_rle_data(std::ofstream &out) const {
-    const std::uint8_t max_chunk_length = 128;
-    size_t npixels = w*h;
-    size_t curpix = 0;
-    while (curpix<npixels) {
-        size_t chunkstart = curpix*bpp;
-        size_t curbyte = curpix*bpp;
-        std::uint8_t run_length = 1;
-        bool raw = true;
-        while (curpix+run_length<npixels && run_length<max_chunk_length) {
-            bool succ_eq = true;
-            for (int t=0; succ_eq && t<bpp; t++)
-                succ_eq = (data[curbyte+t]==data[curbyte+t+bpp]);
-            curbyte += bpp;
-            if (1==run_length)
-                raw = !succ_eq;
-            if (raw && succ_eq) {
-                run_length--;
-                break;
+    // TGA packets must not cross scanline boundaries. Limit every packet to
+    // both the remaining pixels in this row and the 128-pixel packet maximum.
+    const auto same_pixel = [this](size_t a, size_t b) {
+        return std::memcmp(data.data()+a*bpp, data.data()+b*bpp, bpp) == 0;
+    };
+    for (int y=0; y<h; ++y) {
+        const size_t end = static_cast<size_t>(y+1)*w;
+        size_t pos = static_cast<size_t>(y)*w;
+        while (pos<end) {
+            size_t count = 1;
+            const bool repeated = pos+1<end && same_pixel(pos, pos+1);
+            if (repeated) {
+                while (count<128 && pos+count<end && same_pixel(pos, pos+count))
+                    ++count;
+            } else {
+                while (count<128 && pos+count<end) {
+                    const size_t next = pos+count;
+                    if (next+1<end && same_pixel(next, next+1))
+                        break;
+                    ++count;
+                }
             }
-            if (!raw && !succ_eq)
-                break;
-            run_length++;
+            out.put(static_cast<char>((repeated ? 128 : 0) | (count-1)));
+            out.write(reinterpret_cast<const char *>(data.data()+pos*bpp),
+                      (repeated ? 1 : count)*bpp);
+            if (!out.good()) return false;
+            pos += count;
         }
-        curpix += run_length;
-        out.put(raw ? run_length-1 : run_length+127);
-        if (!out.good()) return false;
-        out.write(reinterpret_cast<const char *>(data.data()+chunkstart), (raw?run_length*bpp:bpp));
-        if (!out.good()) return false;
     }
     return true;
 }

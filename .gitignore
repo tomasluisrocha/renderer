@@ -1,11 +1,29 @@
-# Build stuff
-build/
-cmake-build-*/
+# Editors
+.vs/
+.vscode/
+.idea/
+*.user
 
-# Output
-framebuffer.tga
-zbuffer.tga
+# Build
+/build/
+/out/
+/cmake-build-*/
 
-# Objects
-obj/
+# Generated renders
+/output/
+/*.tga
 
+# Model assets
+/obj/
+
+# Compiled files
+*.exe
+*.o
+*.pdb
+*.ilk
+*.lib
+*.a
+*.dll
+*.so
+*.dylib
+a.out

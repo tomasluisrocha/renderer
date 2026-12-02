@@ -1,10 +1,17 @@
 #include <algorithm>
-#include <cstdlib>
+#include <charconv>
+#include <filesystem>
+#include <string>
+#include <string_view>
 #include <iostream>
 #include <limits>
 #include <vector>
-#include "gl.h"
+#include "rasterizer.h"
 #include "model.h"
+#include "output/display.h"
+#ifdef TINYRENDERER_VIEWER
+#include "output/window.h"
+#endif
 
 constexpr TGAColor white = {255, 255, 255, 255}; // attention, BGRA order
 constexpr TGAColor green = {0, 255, 0, 255};
@@ -141,13 +148,83 @@ draw_zbuffer(const std::vector<double> &depth, int width, int height)
 	return zbuffer_img;
 }
 
+namespace
+{
+    void print_usage(const char *program)
+    {
+        std::cout << "Usage: " << program << " [options] model.obj [model2.obj ...]\n"
+                     "  --headless        Export images without opening a window\n"
+                     "  --mode MODE       normal, depth, ascii, ascii256, asciirgb\n"
+                     "  --columns N       ASCII columns (20-400; default 120)\n"
+                     "  --help            Show this help\n";
+    }
+}
+
 int main(int argc, char **argv)
 {
-	if (argc < 2)
-	{
-		std::cerr << "Usage: " << argv[0] << " obj/model.obj" << std::endl;
-		return -1;
-	}
+    bool headless = false;
+    DisplayMode mode = DisplayMode::Normal;
+    int columns = 120;
+    std::vector<std::string> models;
+
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string_view arg = argv[i];
+        if (arg == "--help")
+        {
+            print_usage(argv[0]);
+            return 0;
+        }
+        if (arg == "--headless")
+            headless = true;
+        else if (arg == "--mode" && i + 1 < argc)
+        {
+            const std::string_view name = argv[++i];
+            bool found = false;
+            for (auto candidate : {DisplayMode::Normal, DisplayMode::Depth, DisplayMode::Ascii,
+                                   DisplayMode::Ascii256, DisplayMode::AsciiRGB})
+                if (name == mode_name(candidate))
+                {
+                    mode = candidate;
+                    found = true;
+                    break;
+                }
+            if (!found)
+            {
+                std::cerr << "Unknown display mode: " << name << '\n';
+                return 1;
+            }
+        }
+        else if (arg == "--columns" && i + 1 < argc)
+        {
+            const std::string_view value = argv[++i];
+            const auto [end, error] = std::from_chars(value.data(), value.data()+value.size(), columns);
+            if (error != std::errc{} || end != value.data()+value.size() || columns < 20 || columns > 400)
+            {
+                std::cerr << "Expected an ASCII column count between 20 and 400\n";
+                return 1;
+            }
+        }
+        else if (arg.starts_with("-"))
+        {
+            std::cerr << "Unknown or incomplete option: " << arg << '\n';
+            return 1;
+        }
+        else
+            models.emplace_back(arg);
+    }
+
+    if (models.empty())
+    {
+        print_usage(argv[0]);
+        return 1;
+    }
+
+#ifndef TINYRENDERER_VIEWER
+    if (!headless)
+        std::cout << "Viewer disabled at build time; exporting images only.\n";
+    headless = true;
+#endif
 
 	constexpr int width = 800; // output image size
 	constexpr int height = 800;
@@ -162,9 +239,14 @@ int main(int argc, char **argv)
 	init_zbuffer(width, height);
 	TGAImage framebuffer(width, height, TGAImage::RGB, {177, 195, 209, 255});
 
-	for (int m = 1; m < argc; m++)
-	{						  // iterate through all input objects
-		Model model(argv[m]); // load the data
+	for (const auto &path : models)
+    {
+        Model model(path);
+        if (model.nfaces() == 0)
+        {
+            std::cerr << "No faces loaded from " << path << '\n';
+            return 1;
+        }
 		PhongShader shader(model, light, 35.0, norm(eye-center));
 		for (int f = 0; f < model.nfaces(); f++)
 		{										  // iterate through all facets
@@ -175,9 +257,35 @@ int main(int argc, char **argv)
 		}
 	}
 
-	TGAImage zbuffer_tga = draw_zbuffer(zbuffer, width, height);
-	zbuffer_tga.write_tga_file("zbuffer.tga");
+    const TGAImage zbuffer_tga = draw_zbuffer(zbuffer, width, height);
+    std::error_code directory_error;
+    std::filesystem::create_directories("output", directory_error);
+    if (directory_error)
+    {
+        std::cerr << "Could not create output/: " << directory_error.message() << '\n';
+        return 1;
+    }
+    if (!framebuffer.write_tga_file("output/framebuffer.tga") ||
+        !zbuffer_tga.write_tga_file("output/zbuffer.tga"))
+        return 1;
 
-	framebuffer.write_tga_file("framebuffer.tga");
-	return 0;
+    // ASCII uses a black background while the original render retains its
+    // existing clear colour. The depth buffer distinguishes untouched pixels.
+    TGAImage ascii_source = framebuffer;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (zbuffer[x + y * width] == ZBUFFER_EMPTY)
+                ascii_source.set(x, y, {});
+
+    if (headless && mode != DisplayMode::Normal && mode != DisplayMode::Depth)
+    {
+        const auto ascii = render_ascii(ascii_source, columns, ascii_color(mode));
+        if (!ascii.write_tga_file("output/" + std::string(mode_name(mode)) + ".tga"))
+            return 1;
+    }
+#ifdef TINYRENDERER_VIEWER
+    if (!headless)
+        return show_window(framebuffer, zbuffer_tga, ascii_source, mode, columns);
+#endif
+    return 0;
 }
